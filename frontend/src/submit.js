@@ -2,6 +2,7 @@
 import { useEffect, useRef } from "react";
 import { useStore } from "./store";
 import { toast } from "sonner";
+import { parsePipeline } from "./lib/api";
 
 export const SubmitButton = () => {
   const nodes = useStore((state) => state.nodes);
@@ -78,50 +79,37 @@ export const SubmitButton = () => {
   const handleSubmit = async () => {
     const toastId = toast.loading("Analyzing pipeline structure...");
 
-    try {
-      const response = await fetch(
-        `${process.env.REACT_APP_API_URL}/pipelines/parse`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ nodes, edges }),
-        },
-      );
+    const data = await parsePipeline(nodes, edges);
+    const offlineNote =
+      data.source === "local" ? " | Checked locally (backend unreachable)" : "";
+    const summary = `Nodes: ${data.num_nodes} | Edges: ${data.num_edges} | Is DAG: ${
+      data.is_dag ? "Yes" : "No"
+    }${offlineNote}`;
 
-      if (!response.ok) {
-        throw new Error("Server responded with an error");
-      }
-
-      const data = await response.json();
-
-      const dagStatus = `Is DAG: ${data.is_dag ? "Yes" : "No"}`;
-
-      if (data.is_dag) {
-        toast.success("Pipeline validated successfully! No cycles found.", {
-          id: toastId,
-          description: `Nodes: ${data.num_nodes} | Edges: ${data.num_edges} | ${dagStatus}`,
-        });
-      } else {
-        toast.error("Validation Failed: Graph contains cycles!", {
-          id: toastId,
-          description: (
-            <>
-              Nodes: {data.num_nodes} | Edges: {data.num_edges} | {dagStatus}
-              <br />
-              Please remove loops/circular connections.
-            </>
-          ),
-        });
-      }
-    } catch (error) {
-      toast.error("Database/Server Error", {
+    if (data.is_dag) {
+      toast.success("Pipeline validated successfully! No cycles found.", {
         id: toastId,
-        description:
-          "Could not connect to the backend server. Is Python running?",
+        description: summary,
       });
+      return;
     }
+
+    const cycleNodes = data.cycle_nodes || [];
+    const shown = cycleNodes.slice(0, 4).join(", ");
+    const rest = cycleNodes.length - 4;
+
+    toast.error("Validation failed: graph contains cycles!", {
+      id: toastId,
+      description: (
+        <>
+          {summary}
+          <br />
+          {cycleNodes.length > 0
+            ? `Affected nodes: ${shown}${rest > 0 ? ` +${rest} more` : ""}`
+            : "Please remove loops / circular connections."}
+        </>
+      ),
+    });
   };
 
   return (
